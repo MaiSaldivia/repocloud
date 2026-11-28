@@ -15,6 +15,16 @@ public class NotificationPublisher {
 
     public void enviarNotificacion(NotificationMessage mensaje) {
         rabbitTemplate.convertAndSend("cmd.direct", "email.send", mensaje);
-        log.info("Publicación solicitada para el pedido {}", mensaje.getPedidoId());
+        log.info("[EMAIL] Publicado para pedido #{}", mensaje.getPedidoId());
+    }
+
+    public void enviarACocina(NotificationMessage mensaje) {
+        rabbitTemplate.convertAndSend("cmd.direct", "kitchen.send", mensaje);
+        log.info("[KITCHEN] Comanda enviada a cocina para pedido #{}", mensaje.getPedidoId());
+    }
+
+    public void enviarAFacturacion(NotificationMessage mensaje) {
+        rabbitTemplate.convertAndSend("cmd.direct", "invoice.send", mensaje);
+        log.info("[INVOICE] Solicitud de facturación enviada para pedido #{}", mensaje.getPedidoId());
     }
 }

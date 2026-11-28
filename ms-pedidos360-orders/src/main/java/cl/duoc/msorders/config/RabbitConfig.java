@@ -20,21 +20,11 @@ public class RabbitConfig {
     @Value("${rabbitmq.exchanges.dlx:cmd.dead.dlx}")
     private String dlxExchangeName;
 
-    @Value("${rabbitmq.queues.email:q.cmd.email}")
-    private String emailQueueName;
-
-    @Value("${rabbitmq.queues.email-dlq:q.cmd.email.dlq}")
-    private String emailDlqName;
-
-    @Value("${rabbitmq.routing-keys.email:email.send}")
-    private String emailRoutingKey;
-
     @Bean
     public Jackson2JsonMessageConverter jsonMessageConverter() {
         return new Jackson2JsonMessageConverter();
     }
 
-    // Registrar explícitamente el RabbitAdmin
     @Bean
     public RabbitAdmin rabbitAdmin(ConnectionFactory connectionFactory) {
         RabbitAdmin admin = new RabbitAdmin(connectionFactory);
@@ -52,32 +42,28 @@ public class RabbitConfig {
         return new DirectExchange(dlxExchangeName);
     }
 
-    @Bean
-    public Queue emailDlq() {
-        return QueueBuilder.durable(emailDlqName).build();
-    }
-
-    @Bean
-    public Queue emailQueue() {
+    private Queue buildMainQueue(String queueName, String routingKey) {
         Map<String, Object> args = new HashMap<>();
         args.put("x-dead-letter-exchange", dlxExchangeName);
-        args.put("x-dead-letter-routing-key", emailRoutingKey);
-        return QueueBuilder.durable(emailQueueName)
-                .withArguments(args)
-                .build();
+        args.put("x-dead-letter-routing-key", routingKey);
+        return QueueBuilder.durable(queueName).withArguments(args).build();
     }
 
-    @Bean
-    public Binding emailBinding() {
-        return BindingBuilder.bind(emailQueue())
-                .to(directExchange())
-                .with(emailRoutingKey);
-    }
+    // --- EMAIL ---
+    @Bean public Queue emailDlq() { return QueueBuilder.durable("q.cmd.email.dlq").build(); }
+    @Bean public Queue emailQueue() { return buildMainQueue("q.cmd.email", "email.send"); }
+    @Bean public Binding emailBinding() { return BindingBuilder.bind(emailQueue()).to(directExchange()).with("email.send"); }
+    @Bean public Binding emailDlqBinding() { return BindingBuilder.bind(emailDlq()).to(deadLetterExchange()).with("email.send"); }
 
-    @Bean
-    public Binding emailDlqBinding() {
-        return BindingBuilder.bind(emailDlq())
-                .to(deadLetterExchange())
-                .with(emailRoutingKey);
-    }
+    // --- KITCHEN ---
+    @Bean public Queue kitchenDlq() { return QueueBuilder.durable("q.cmd.kitchen.dlq").build(); }
+    @Bean public Queue kitchenQueue() { return buildMainQueue("q.cmd.kitchen", "kitchen.send"); }
+    @Bean public Binding kitchenBinding() { return BindingBuilder.bind(kitchenQueue()).to(directExchange()).with("kitchen.send"); }
+    @Bean public Binding kitchenDlqBinding() { return BindingBuilder.bind(kitchenDlq()).to(deadLetterExchange()).with("kitchen.send"); }
+
+    // --- INVOICE ---
+    @Bean public Queue invoiceDlq() { return QueueBuilder.durable("q.cmd.invoice.dlq").build(); }
+    @Bean public Queue invoiceQueue() { return buildMainQueue("q.cmd.invoice", "invoice.send"); }
+    @Bean public Binding invoiceBinding() { return BindingBuilder.bind(invoiceQueue()).to(directExchange()).with("invoice.send"); }
+    @Bean public Binding invoiceDlqBinding() { return BindingBuilder.bind(invoiceDlq()).to(deadLetterExchange()).with("invoice.send"); }
 }

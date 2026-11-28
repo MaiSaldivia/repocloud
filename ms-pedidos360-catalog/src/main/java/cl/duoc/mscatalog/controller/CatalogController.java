@@ -48,6 +48,18 @@ public class CatalogController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @PutMapping("/{id}/stock")
+    public ResponseEntity<?> adjustStock(@PathVariable Long id, @RequestBody java.util.Map<String, Integer> body) {
+        try {
+            int delta = body.getOrDefault("delta", 0);
+            return catalogService.adjustStock(id, delta)
+                    .map(ResponseEntity::ok)
+                    .orElse(ResponseEntity.notFound().build());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("error", e.getMessage()));
+        }
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteProduct(@PathVariable Long id) {
         catalogService.deleteProduct(id);

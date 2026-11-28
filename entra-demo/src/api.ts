@@ -12,14 +12,26 @@ export interface Product {
   stock: number;
 }
 
+export interface OrderItem {
+  id?: number;
+  productId: number;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+}
+
 export interface Order {
   id?: number;
   customerEmail: string;
   productId?: number;
   itemDescription?: string;
   quantity?: number;
+  items?: OrderItem[];
   totalAmount: number;
   status: 'CREADO' | 'ACEPTADO' | 'EN_PREPARACIÓN' | 'DESPACHADO' | 'ENTREGADO' | 'CANCELADO';
+  invoiced?: boolean;
+  invoiceNumber?: string;
+  invoicedAt?: string;
   createdAt?: string;
 }
 
@@ -118,5 +130,15 @@ export async function actualizarEstadoPedidoApi(
   return fetchConAuth(instance, account, `/api/orders/${id}/status`, {
     method: 'PUT',
     body: JSON.stringify({ status }),
+  });
+}
+
+export async function facturarPedidoApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo,
+  id: number
+): Promise<Order> {
+  return fetchConAuth(instance, account, `/api/orders/${id}/invoice`, {
+    method: 'POST',
   });
 }

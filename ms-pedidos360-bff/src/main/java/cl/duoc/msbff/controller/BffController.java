@@ -67,4 +67,9 @@ public class BffController {
     public ResponseEntity<OrderDTO> updateOrderStatus(@PathVariable Long id, @RequestBody java.util.Map<String, String> body) {
         return ResponseEntity.ok(dataService.actualizarEstadoPedido(id, body.get("status")));
     }
+
+    @PostMapping("/orders/{id}/invoice")
+    public ResponseEntity<OrderDTO> invoiceOrder(@PathVariable Long id) {
+        return ResponseEntity.ok(dataService.facturarPedido(id));
+    }
 }

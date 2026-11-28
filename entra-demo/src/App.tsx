@@ -12,12 +12,14 @@ import {
   eliminarProductoApi,
   crearPedidoApi,
   actualizarEstadoPedidoApi,
+  facturarPedidoApi,
 } from './api';
 
 // Importación estricta de interfaces
 import type {
   Product,
   Order,
+  OrderItem,
   DashboardData
 } from './api';
 
@@ -47,12 +49,12 @@ export default function App() {
   const [data, setData] = useState<DashboardData>({ products: [], orders: [] });
   const [salida, setSalida] = useState('');
   const [ocupado, setOcupado] = useState(false);
-  
+
   // Términos de búsqueda independientes
   const [searchOrderTerm, setSearchOrderTerm] = useState('');
   const [searchProductTerm, setSearchProductTerm] = useState('');
 
-  // OPCIÓN 1: Estado de filtro rápido para pedidos (Pills)
+  // Filtro rápido para pedidos (Pills)
   const [statusFilter, setStatusFilter] = useState<'TODOS' | 'PENDIENTES' | 'ENTREGADO' | 'CANCELADO'>('TODOS');
 
   const bloqueado = ocupado || inProgress !== InteractionStatus.None;
@@ -61,9 +63,20 @@ export default function App() {
   const [newProduct, setNewProduct] = useState({ name: '', description: '', price: 2500, stock: 20 });
   const [editingProductId, setEditingProductId] = useState<number | null>(null);
 
-  // Formulario de Pedidos
+  // Formulario de Pedidos, Carrito y Selector de Cliente
   const [selectedProductId, setSelectedProductId] = useState<number | ''>('');
   const [quantity, setQuantity] = useState(1);
+  const [cart, setCart] = useState<OrderItem[]>([]);
+  const [selectedCustomerEmail, setSelectedCustomerEmail] = useState<string>('');
+
+  // Lista dinámica de clientes conocidos + clientes base de prueba
+  const clientesDisponibles = Array.from(
+    new Set([
+      'cliente1@pedidos360.cl',
+      'cliente2@pedidos360.cl',
+      ...data.orders.map(o => o.customerEmail).filter(Boolean),
+    ])
+  );
 
   const productosEjemplo = [
     { name: 'Café Capuchino 300ml', description: 'Café expreso con leche vaporizada y espuma', price: 2800, stock: 50 },
@@ -165,41 +178,84 @@ export default function App() {
     }
   }
 
-  // Manejo de Pedidos
-  async function handleCrearPedido(e?: React.FormEvent) {
-    if (e) e.preventDefault();
-    if (!account) return;
-
+  // Manejo del Carrito de Compras
+  function handleAgregarAlCarrito() {
     if (!selectedProductId) {
-      setSalida('⚠️ Por favor selecciona un producto del catálogo.');
+      setSalida('⚠️ Selecciona un producto antes de agregarlo al carrito.');
       return;
     }
 
     const prod = data.products.find(p => p.id === Number(selectedProductId));
-    if (!prod) {
+    if (!prod || !prod.id) {
       setSalida('⚠️ Producto seleccionado no válido.');
       return;
     }
 
-    if (quantity > prod.stock) {
-      setSalida(`⚠️ Cantidad excede el stock disponible (${prod.stock} un.).`);
+    const existente = cart.find(item => item.productId === prod.id);
+    const cantidadTotal = (existente ? existente.quantity : 0) + quantity;
+
+    if (cantidadTotal > prod.stock) {
+      setSalida(`⚠️ Stock insuficiente para ${prod.name}. Disponible: ${prod.stock} un.`);
       return;
     }
 
-    const totalCalculado = prod.price * quantity;
+    if (existente) {
+      setCart(cart.map(item =>
+        item.productId === prod.id ? { ...item, quantity: cantidadTotal } : item
+      ));
+    } else {
+      setCart([
+        ...cart,
+        {
+          productId: prod.id,
+          productName: prod.name,
+          quantity,
+          unitPrice: prod.price,
+        },
+      ]);
+    }
+
+    setSelectedProductId('');
+    setQuantity(1);
+    setSalida(`🛒 Agregado al carrito: ${prod.name} (x${quantity})`);
+  }
+
+  function handleQuitarDelCarrito(productId: number) {
+    setCart(cart.filter(item => item.productId !== productId));
+  }
+
+  // Manejo de Pedidos Multi-Producto
+  async function handleCrearPedido(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (!account) return;
+
+    if (cart.length === 0) {
+      setSalida('⚠️ Agrega al menos un producto al carrito antes de generar el pedido.');
+      return;
+    }
+
+    const clienteFinal = (isOperator || isAdmin)
+      ? (selectedCustomerEmail.trim() || clientesDisponibles[0])
+      : account.username;
+
+    const totalCalculado = cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
+    const resumenTexto = cart.map(i => `${i.productName} (x${i.quantity})`).join(', ');
+    const cantidadTotal = cart.reduce((acc, i) => acc + i.quantity, 0);
 
     await crearPedidoApi(instance, account, {
-      customerEmail: account.username,
-      productId: prod.id,
-      itemDescription: `${prod.name} (x${quantity})`,
-      quantity: quantity,
+      customerEmail: clienteFinal,
+      items: cart,
+      itemDescription: resumenTexto,
+      quantity: cantidadTotal,
       totalAmount: totalCalculado,
       status: 'CREADO',
     });
 
+    setCart([]);
     setSelectedProductId('');
     setQuantity(1);
     await cargarDatos();
+    setSalida(`✅ Pedido creado exitosamente para ${clienteFinal} (${cart.length} producto(s)).`);
   }
 
   async function handleCambiarEstado(id: number, status: Order['status']) {
@@ -207,10 +263,24 @@ export default function App() {
       try {
         await actualizarEstadoPedidoApi(instance, account, id, status);
         await cargarDatos();
+        if (status === 'ACEPTADO') {
+          setSalida(`✅ Pedido #${id} ACEPTADO: stock descontado y comanda enviada a cocina (q.cmd.kitchen).`);
+        } else if (status === 'CANCELADO') {
+          setSalida(`❌ Pedido #${id} CANCELADO: si estaba aceptado, el stock fue devuelto al catálogo.`);
+        } else {
+          setSalida(`ℹ️ Estado del pedido #${id} actualizado a ${status}.`);
+        }
       } catch (err: any) {
         setSalida('⚠️ Regla de Negocio Rechazada: ' + err.message);
       }
     }
+  }
+
+  async function handleFacturarPedido(id: number) {
+    if (!account) return;
+    await facturarPedidoApi(instance, account, id);
+    await cargarDatos();
+    setSalida(`🧾 Factura generada y enviada a RabbitMQ (q.cmd.invoice) para el pedido #${id}.`);
   }
 
   async function salir() {
@@ -239,7 +309,7 @@ export default function App() {
     }
   };
 
-  // OPCIÓN 2 (Corregida): Convierte la hora UTC devuelta por el servidor a la hora de Chile
+  // Convierte la hora UTC devuelta por el servidor a la hora de Chile
   const formatearFechaHora = (fechaString?: string) => {
     if (!fechaString) return '22/10/2026, 16:50 hrs';
 
@@ -268,16 +338,17 @@ export default function App() {
   );
 
   // Filtro de pedidos por rol
-  const userOrders = isCustomer 
+  const userOrders = isCustomer
     ? data.orders.filter(o => o.customerEmail.toLowerCase() === account?.username.toLowerCase())
     : data.orders;
 
-  // OPCIÓN 1: Aplicar Filtro de Pills/Categoría + Búsqueda
+  // Filtro de Pills/Categoría + Búsqueda
   const ordersFiltradas = userOrders.filter(o => {
-    const matchesSearch = 
+    const matchesSearch =
       o.customerEmail.toLowerCase().includes(searchOrderTerm.toLowerCase()) ||
       o.status.toLowerCase().includes(searchOrderTerm.toLowerCase()) ||
-      (o.itemDescription && o.itemDescription.toLowerCase().includes(searchOrderTerm.toLowerCase()));
+      (o.itemDescription && o.itemDescription.toLowerCase().includes(searchOrderTerm.toLowerCase())) ||
+      (o.invoiceNumber && o.invoiceNumber.toLowerCase().includes(searchOrderTerm.toLowerCase()));
 
     if (!matchesSearch) return false;
 
@@ -295,9 +366,10 @@ export default function App() {
   });
 
   const productoSeleccionado = data.products.find(p => p.id === Number(selectedProductId));
+  const totalCarrito = cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
 
   return (
-    <main style={{ maxWidth: 1150, margin: '20px auto', padding: 20, fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+    <main style={{ maxWidth: 1220, margin: '20px auto', padding: 20, fontFamily: 'system-ui, -apple-system, sans-serif' }}>
       {/* Header */}
       <header style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', marginBottom: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -341,21 +413,18 @@ export default function App() {
         {/* Tabs Navegación Restringidas por Rol */}
         {account && (
           <div style={{ display: 'flex', gap: '10px', marginTop: '20px', borderTop: '1px solid #f1f5f9', paddingTop: '15px' }}>
-            {/* Resumen KPIs: Solo visible para Admin */}
             {isAdmin && (
               <button onClick={() => setActiveTab('dashboard')} style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', backgroundColor: activeTab === 'dashboard' ? '#1e293b' : '#f1f5f9', color: activeTab === 'dashboard' ? '#fff' : '#475569', cursor: 'pointer', fontWeight: 'bold' }}>
                 📊 Resumen KPIs
               </button>
             )}
 
-            {/* Catálogo: Visible para Admin y Operator */}
             {(isAdmin || isOperator) && (
               <button onClick={() => setActiveTab('products')} style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', backgroundColor: activeTab === 'products' ? '#1e293b' : '#f1f5f9', color: activeTab === 'products' ? '#fff' : '#475569', cursor: 'pointer', fontWeight: 'bold' }}>
                 🥐 Catálogo ({data.products.length})
               </button>
             )}
 
-            {/* Pedidos: Visible para Todos (Admin, Operator, Customer) */}
             <button onClick={() => setActiveTab('orders')} style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', backgroundColor: activeTab === 'orders' ? '#1e293b' : '#f1f5f9', color: activeTab === 'orders' ? '#fff' : '#475569', cursor: 'pointer', fontWeight: 'bold' }}>
               📦 Pedidos ({ordersFiltradas.length})
             </button>
@@ -453,7 +522,7 @@ export default function App() {
               <input placeholder="Descripción" value={newProduct.description} onChange={e => setNewProduct({ ...newProduct, description: e.target.value })} style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }} required />
               <input type="number" placeholder="Precio" value={newProduct.price} onChange={e => setNewProduct({ ...newProduct, price: +e.target.value })} style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }} required />
               <input type="number" placeholder="Stock" value={newProduct.stock} onChange={e => setNewProduct({ ...newProduct, stock: +e.target.value })} style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }} required />
-              
+
               <button type="submit" style={{ padding: '10px', backgroundColor: editingProductId !== null ? '#f59e0b' : '#10b981', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
                 {editingProductId !== null ? 'Actualizar Producto' : 'Guardar Producto'}
               </button>
@@ -476,20 +545,20 @@ export default function App() {
 
       {/* VISTA 3: PEDIDOS (Admin, Operator y Customer) */}
       {account && activeTab === 'orders' && (
-        <div style={{ display: 'grid', gridTemplateColumns: (isCustomer || isOperator) ? '1fr 340px' : '1fr', gap: '20px' }}>
-          <div style={{ backgroundColor: '#fff', padding: '20px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 350px', gap: '20px' }}>
+          <div style={{ backgroundColor: '#fff', padding: '20px', borderRadius: '12px', border: '1px solid #e2e8f0', overflowX: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', flexWrap: 'wrap', gap: '10px' }}>
               <h2 style={{ margin: 0 }}>Listado de Pedidos {isCustomer ? '(Mis Pedidos)' : ''}</h2>
               <input
                 type="text"
-                placeholder="🔍 Buscar pedido..."
+                placeholder="🔍 Buscar pedido o factura..."
                 value={searchOrderTerm}
                 onChange={e => setSearchOrderTerm(e.target.value)}
                 style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', width: '220px' }}
               />
             </div>
 
-            {/* OPCIÓN 1: Botones / Pills de Filtro Rápido de Estado */}
+            {/* Botones / Pills de Filtro Rápido de Estado */}
             <div style={{ display: 'flex', gap: '8px', marginBottom: '15px' }}>
               {(['TODOS', 'PENDIENTES', 'ENTREGADO', 'CANCELADO'] as const).map(f => (
                 <button
@@ -513,23 +582,22 @@ export default function App() {
 
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
-                <tr style={{ borderBottom: '2px solid #e2e8f0', color: '#64748b' }}>
+                <tr style={{ borderBottom: '2px solid #e2e8f0', color: '#64748b', fontSize: '13px' }}>
                   <th style={{ padding: '10px' }}>ID</th>
                   <th style={{ padding: '10px' }}>Fecha / Hora</th>
                   <th style={{ padding: '10px' }}>Cliente</th>
-                  <th style={{ padding: '10px' }}>Ítem / Detalle</th>
-                  <th style={{ padding: '10px' }}>Cant.</th>
+                  <th style={{ padding: '10px' }}>Ítems / Detalle</th>
                   <th style={{ padding: '10px' }}>Total</th>
                   <th style={{ padding: '10px' }}>Estado Actual</th>
-                  {(isAdmin || isOperator) && <th style={{ padding: '10px' }}>Cambiar / Editar Estado</th>}
+                  <th style={{ padding: '10px' }}>Facturación</th>
+                  {(isAdmin || isOperator) && <th style={{ padding: '10px' }}>Cambiar Estado</th>}
                 </tr>
               </thead>
               <tbody>
                 {ordersFiltradas.map(o => (
                   <tr key={o.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                     <td style={{ padding: '10px', fontWeight: 'bold' }}>#{o.id}</td>
-                    
-                    {/* OPCIÓN 2: Columna de Fecha / Hora formateada */}
+
                     <td style={{ padding: '10px', fontSize: '12px', color: '#64748b', whiteSpace: 'nowrap' }}>
                       {formatearFechaHora((o as any).createdAt || (o as any).date)}
                     </td>
@@ -538,17 +606,36 @@ export default function App() {
                     <td style={{ padding: '10px', fontSize: '13px', color: '#334155', fontWeight: '500' }}>
                       {o.itemDescription || 'Sin detalle'}
                     </td>
-                    <td style={{ padding: '10px', fontWeight: 'bold' }}>{o.quantity || 1}</td>
-                    <td style={{ padding: '10px', fontWeight: 'bold', color: '#059669' }}>
+                    <td style={{ padding: '10px', fontWeight: 'bold', color: '#059669', whiteSpace: 'nowrap' }}>
                       ${o.totalAmount.toLocaleString('es-CL')}
                     </td>
                     <td style={{ padding: '10px' }}>
-                      <span style={{ padding: '4px 10px', borderRadius: '12px', color: '#fff', backgroundColor: getStatusColor(o.status), fontSize: '11px', fontWeight: 'bold' }}>
+                      <span style={{ padding: '4px 10px', borderRadius: '12px', color: '#fff', backgroundColor: getStatusColor(o.status), fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>
                         {o.status}
                       </span>
                     </td>
-                    
-                    {/* Selector interactivo para cambiar libremente el estado del pedido */}
+
+                    {/* Columna Facturación */}
+                    <td style={{ padding: '10px', whiteSpace: 'nowrap' }}>
+                      {o.invoiced ? (
+                        <span style={{ padding: '4px 8px', borderRadius: '6px', backgroundColor: '#dcfce7', color: '#166534', fontSize: '11px', fontWeight: 'bold' }}>
+                          🧾 {o.invoiceNumber}
+                        </span>
+                      ) : (
+                        (isAdmin || isOperator) && o.status !== 'CANCELADO' ? (
+                          <button
+                            onClick={() => void ejecutar(() => handleFacturarPedido(o.id!))}
+                            style={{ padding: '4px 10px', backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
+                          >
+                            🧾 Facturar
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: '11px', color: '#94a3b8' }}>Pendiente</span>
+                        )
+                      )}
+                    </td>
+
+                    {/* Selector interactivo para cambiar el estado del pedido */}
                     {(isAdmin || isOperator) && (
                       <td style={{ padding: '10px' }}>
                         <select
@@ -579,15 +666,37 @@ export default function App() {
             </table>
           </div>
 
-          {/* Formulario para Crear Pedido (Customer u Operator) */}
-          {(isCustomer || isOperator) && (
+          {/* Formulario lateral para Crear Pedido con Carrito y Selector de Cliente */}
+          {(isCustomer || isOperator || isAdmin) && (
             <div style={{ backgroundColor: '#fff', padding: '20px', borderRadius: '12px', border: '1px solid #e2e8f0', height: 'fit-content' }}>
-              <h3 style={{ marginTop: 0 }}>+ Crear Pedido de Catálogo</h3>
+              <h3 style={{ marginTop: 0 }}>🛒 Nuevo Pedido (Carrito)</h3>
               <form onSubmit={e => void ejecutar(() => handleCrearPedido(e))} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <label style={{ fontSize: '12px', color: '#64748b' }}>Cliente:</label>
-                <input value={account.username} disabled style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#f1f5f9' }} />
+                <label style={{ fontSize: '12px', color: '#64748b', fontWeight: 'bold' }}>Cliente:</label>
+                {(isOperator || isAdmin) ? (
+                  <>
+                    <select
+                      value={selectedCustomerEmail}
+                      onChange={e => setSelectedCustomerEmail(e.target.value)}
+                      style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                    >
+                      <option value="">-- Seleccionar cliente registrado --</option>
+                      {clientesDisponibles.map(c => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="email"
+                      placeholder="O ingresa correo del cliente..."
+                      value={selectedCustomerEmail}
+                      onChange={e => setSelectedCustomerEmail(e.target.value)}
+                      style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+                    />
+                  </>
+                ) : (
+                  <input value={account.username} disabled style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#f1f5f9' }} />
+                )}
 
-                <label style={{ fontSize: '12px', color: '#64748b' }}>Seleccionar Producto:</label>
+                <label style={{ fontSize: '12px', color: '#64748b', fontWeight: 'bold' }}>Agregar Producto al Carrito:</label>
                 <select
                   value={selectedProductId}
                   onChange={e => {
@@ -595,40 +704,82 @@ export default function App() {
                     setQuantity(1);
                   }}
                   style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
-                  required
                 >
                   <option value="">-- Elige un producto --</option>
                   {data.products.map(p => (
-                    <option key={p.id} value={p.id}>
+                    <option key={p.id} value={p.id} disabled={p.stock <= 0}>
                       {p.name} (${p.price.toLocaleString('es-CL')}) - Stock: {p.stock}
                     </option>
                   ))}
                 </select>
 
-                <label style={{ fontSize: '12px', color: '#64748b' }}>Cantidad:</label>
-                <input
-                  type="number"
-                  min="1"
-                  max={productoSeleccionado ? productoSeleccionado.stock : 100}
-                  value={quantity}
-                  onChange={e => {
-                    const val = +e.target.value;
-                    const maxStock = productoSeleccionado ? productoSeleccionado.stock : 100;
-                    setQuantity(Math.min(maxStock, Math.max(1, val)));
-                  }}
-                  style={{ padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
-                  required
-                />
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input
+                    type="number"
+                    min="1"
+                    max={productoSeleccionado ? productoSeleccionado.stock : 100}
+                    value={quantity}
+                    onChange={e => {
+                      const val = +e.target.value;
+                      const maxStock = productoSeleccionado ? productoSeleccionado.stock : 100;
+                      setQuantity(Math.min(maxStock, Math.max(1, val)));
+                    }}
+                    style={{ width: '75px', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAgregarAlCarrito}
+                    style={{ flex: 1, padding: '8px 10px', backgroundColor: '#0f172a', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' }}
+                  >
+                    + Agregar al Carrito
+                  </button>
+                </div>
 
-                {productoSeleccionado && (
-                  <div style={{ backgroundColor: '#f8fafc', padding: '10px', borderRadius: '6px', fontSize: '13px', color: '#334155' }}>
-                    <div><strong>Stock Disponible:</strong> {productoSeleccionado.stock} un.</div>
-                    <div><strong>Monto Total Proyectado:</strong> ${(productoSeleccionado.price * quantity).toLocaleString('es-CL')}</div>
+                {/* Vista previa del carrito */}
+                {cart.length > 0 && (
+                  <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', marginTop: '4px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 'bold', marginBottom: '6px', color: '#334155' }}>
+                      Detalle del Carrito ({cart.length} {cart.length === 1 ? 'ítem' : 'ítems'}):
+                    </div>
+                    {cart.map(item => (
+                      <div key={item.productId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', padding: '4px 0', borderBottom: '1px solid #e2e8f0' }}>
+                        <span style={{ maxWidth: '170px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {item.productName} <strong>x{item.quantity}</strong>
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span>${(item.unitPrice * item.quantity).toLocaleString('es-CL')}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleQuitarDelCarrito(item.productId)}
+                            title="Quitar ítem"
+                            style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontWeight: 'bold', padding: '0 4px' }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    <div style={{ marginTop: '8px', textAlign: 'right', fontSize: '14px', fontWeight: 'bold', color: '#059669' }}>
+                      Total Pedido: ${totalCarrito.toLocaleString('es-CL')}
+                    </div>
                   </div>
                 )}
 
-                <button type="submit" style={{ padding: '10px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
-                  Generar Pedido Web
+                <button
+                  type="submit"
+                  disabled={cart.length === 0}
+                  style={{
+                    padding: '10px',
+                    backgroundColor: cart.length === 0 ? '#94a3b8' : '#2563eb',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: '6px',
+                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
+                    fontWeight: 'bold',
+                    marginTop: '4px',
+                  }}
+                >
+                  Confirmar y Generar Pedido
                 </button>
               </form>
             </div>

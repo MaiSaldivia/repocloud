@@ -56,6 +56,17 @@ public class OrderController {
         }
     }
 
+    @PostMapping("/{id}/invoice")
+    public ResponseEntity<?> invoiceOrder(@PathVariable Long id) {
+        try {
+            return orderService.invoiceOrder(id)
+                    .map(ResponseEntity::ok)
+                    .orElse(ResponseEntity.notFound().build());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("error", e.getMessage()));
+        }
+    }
+
     @PostMapping("/test-notification")
     public ResponseEntity<String> enviarNotificacion(@RequestBody NotificationMessage mensaje) {
         notificationPublisher.enviarNotificacion(mensaje);

@@ -2,6 +2,7 @@ package cl.duoc.msbff.service;
 
 import cl.duoc.msbff.dto.DashboardDTO;
 import cl.duoc.msbff.dto.OrderDTO;
+import cl.duoc.msbff.dto.OrderItemDTO;
 import cl.duoc.msbff.dto.ProductDTO;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class DataService {
@@ -67,6 +69,14 @@ public class DataService {
                 .toBodilessEntity();
     }
 
+    private void ajustarStockProducto(Long productId, int delta) {
+        restClientCatalog.put()
+                .uri("/api/catalog/products/" + productId + "/stock")
+                .body(Map.of("delta", delta))
+                .retrieve()
+                .toBodilessEntity();
+    }
+
     // --- MÉTODOS DE PEDIDOS ---
     public List<OrderDTO> obtenerPedidos() {
         return restClientOrders.get()
@@ -90,6 +100,13 @@ public class DataService {
                 .body(OrderDTO.class);
     }
 
+    public OrderDTO facturarPedido(Long id) {
+        return restClientOrders.post()
+                .uri("/api/orders/" + id + "/invoice")
+                .retrieve()
+                .body(OrderDTO.class);
+    }
+
     // --- DASHBOARD UNIFICADO (BFF) ---
     public DashboardDTO obtenerDashboard() {
         List<ProductDTO> productos = obtenerProductos();
@@ -97,52 +114,76 @@ public class DataService {
         return new DashboardDTO(productos, pedidos);
     }
 
-    // --- ACTUALIZACIÓN DE ESTADO DE PEDIDO Y DESCUENTO DE STOCK CON VALIDACIÓN ---
+    // --- ACTUALIZACIÓN DE ESTADO DE PEDIDO, DESCUENTO Y DEVOLUCIÓN DE STOCK ---
     public OrderDTO actualizarEstadoPedido(Long id, String status) {
-        // 1. Si se intenta ACEPTAR la orden, validamos primero que exista stock suficiente en el catálogo
-        if ("ACEPTADO".equalsIgnoreCase(status)) {
-            OrderDTO existingOrder = obtenerPedidoPorId(id);
-            if (existingOrder != null && existingOrder.productId() != null) {
-                ProductDTO product = obtenerProductoPorId(existingOrder.productId());
-                int cantidadRequerida = existingOrder.quantity() != null ? existingOrder.quantity() : 1;
-                
-                if (product != null && product.stock() != null && product.stock() < cantidadRequerida) {
-                    throw new IllegalArgumentException("Stock insuficiente para aceptar la orden. Stock disponible: " 
-                            + product.stock() + ", solicitado: " + cantidadRequerida);
+        OrderDTO existingOrder = obtenerPedidoPorId(id);
+        String estadoAnterior = existingOrder != null && existingOrder.status() != null
+                ? existingOrder.status().toUpperCase()
+                : "";
+        String nuevoEstado = status != null
+                ? status.toUpperCase().replace("Ó", "O").replace("É", "E").replace("Á", "A").replace("Í", "I").replace("Ú", "U")
+                : "";
+
+        // 1. Validar stock disponible de todos los ítems antes de ACEPTAR
+        if ("ACEPTADO".equals(nuevoEstado) && !"ACEPTADO".equals(estadoAnterior) && existingOrder != null) {
+            if (existingOrder.items() != null && !existingOrder.items().isEmpty()) {
+                for (OrderItemDTO item : existingOrder.items()) {
+                    ProductDTO prod = obtenerProductoPorId(item.productId());
+                    if (prod == null || prod.stock() == null || prod.stock() < item.quantity()) {
+                        throw new IllegalArgumentException("Stock insuficiente para el producto: " + item.productName());
+                    }
+                }
+            } else if (existingOrder.productId() != null) {
+                ProductDTO prod = obtenerProductoPorId(existingOrder.productId());
+                int req = existingOrder.quantity() != null ? existingOrder.quantity() : 1;
+                if (prod == null || prod.stock() == null || prod.stock() < req) {
+                    throw new IllegalArgumentException("Stock insuficiente para aceptar la orden.");
                 }
             }
         }
 
-        // 2. Transición de estado en ms-orders
-        OrderDTO order = restClientOrders.put()
+        // 2. Actualizar estado en ms-orders (esto dispara notificaciones y comanda de cocina en RabbitMQ)
+        OrderDTO updatedOrder = restClientOrders.put()
                 .uri("/api/orders/" + id + "/status")
-                .body(java.util.Map.of("status", status))
+                .body(Map.of("status", status))
                 .retrieve()
                 .body(OrderDTO.class);
 
-        // 3. Descuento de stock efectivo tras la aceptación
-        if ("ACEPTADO".equalsIgnoreCase(status) && order != null && order.productId() != null) {
+        // 3. Descontar stock al pasar a ACEPTADO
+        if ("ACEPTADO".equals(nuevoEstado) && !"ACEPTADO".equals(estadoAnterior) && updatedOrder != null) {
             try {
-                ProductDTO product = obtenerProductoPorId(order.productId());
-                if (product != null && product.stock() != null) {
-                    int cantidadADescontar = order.quantity() != null ? order.quantity() : 1;
-                    int nuevoStock = Math.max(0, product.stock() - cantidadADescontar);
-                    
-                    ProductDTO productoActualizado = new ProductDTO(
-                        product.id(),
-                        product.name(),
-                        product.description(),
-                        product.price(),
-                        nuevoStock
-                    );
-
-                    actualizarProducto(product.id(), productoActualizado);
+                if (updatedOrder.items() != null && !updatedOrder.items().isEmpty()) {
+                    for (OrderItemDTO item : updatedOrder.items()) {
+                        ajustarStockProducto(item.productId(), -item.quantity());
+                    }
+                } else if (updatedOrder.productId() != null) {
+                    int req = updatedOrder.quantity() != null ? updatedOrder.quantity() : 1;
+                    ajustarStockProducto(updatedOrder.productId(), -req);
                 }
             } catch (Exception e) {
-                System.err.println("Error al actualizar el stock del producto ID " + order.productId() + ": " + e.getMessage());
+                System.err.println("Error al descontar stock del pedido #" + id + ": " + e.getMessage());
             }
         }
 
-        return order;
+        // 4. Devolver stock al catálogo si pasa a CANCELADO desde un estado donde ya se descontó stock
+        boolean yaDescontoStock = List.of("ACEPTADO", "EN_PREPARACION", "EN_PREPARACIÓN", "DESPACHADO")
+                .contains(estadoAnterior);
+
+        if ("CANCELADO".equals(nuevoEstado) && yaDescontoStock && updatedOrder != null) {
+            try {
+                if (updatedOrder.items() != null && !updatedOrder.items().isEmpty()) {
+                    for (OrderItemDTO item : updatedOrder.items()) {
+                        ajustarStockProducto(item.productId(), item.quantity());
+                    }
+                } else if (updatedOrder.productId() != null) {
+                    int req = updatedOrder.quantity() != null ? updatedOrder.quantity() : 1;
+                    ajustarStockProducto(updatedOrder.productId(), req);
+                }
+            } catch (Exception e) {
+                System.err.println("Error al devolver stock del pedido cancelado #" + id + ": " + e.getMessage());
+            }
+        }
+
+        return updatedOrder;
     }
 }

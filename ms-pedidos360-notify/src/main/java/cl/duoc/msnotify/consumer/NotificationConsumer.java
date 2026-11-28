@@ -15,20 +15,33 @@ public class NotificationConsumer {
     private final ObjectMapper objectMapper;
 
     @RabbitListener(queues = "${rabbitmq.queues.email:q.cmd.email}")
-    public void recibirMensaje(byte[] contenido) {
+    public void recibirMensajeEmail(byte[] contenido) {
+        procesar("EMAIL", contenido);
+    }
+
+    @RabbitListener(queues = "q.cmd.kitchen")
+    public void recibirMensajeCocina(byte[] contenido) {
+        procesar("KITCHEN (COCINA)", contenido);
+    }
+
+    @RabbitListener(queues = "q.cmd.invoice")
+    public void recibirMensajeFactura(byte[] contenido) {
+        procesar("INVOICE (FACTURACIÓN)", contenido);
+    }
+
+    private void procesar(String canal, byte[] contenido) {
         try {
             NotificationMessage mensaje = objectMapper.readValue(contenido, NotificationMessage.class);
             log.info("==========================================");
-            log.info("--- NOTIFICACIÓN RECIBIDA EN CONSUMIDOR ---");
-            log.info("Pedido ID   : {}", mensaje.getPedidoId());
+            log.info("--- [{}] MENSAJE RECIBIDO ---", canal);
+            log.info("Pedido ID    : {}", mensaje.getPedidoId());
             log.info("Destinatario : {}", mensaje.getEmail());
-            log.info("Asunto      : {}", mensaje.getAsunto());
-            log.info("Mensaje     : {}", mensaje.getMensaje());
+            log.info("Asunto       : {}", mensaje.getAsunto());
+            log.info("Detalle      : {}", mensaje.getMensaje());
             log.info("==========================================");
         } catch (Exception e) {
-            log.error("Error al procesar la notificación: {}. Redirigiendo a DLQ...", e.getMessage());
-            // Relanzar la excepción le indica a Spring AMQP realizar un NACK y enviar el mensaje a la DLQ
-            throw new RuntimeException("Error en la lectura del mensaje de notificación", e);
+            log.error("Error procesando en [{}]: {}. Redirigiendo a DLQ...", canal, e.getMessage());
+            throw new RuntimeException("Error en lectura de mensaje", e);
         }
     }
 }
