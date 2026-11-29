@@ -16,8 +16,8 @@ services:
   orders:
     url: http://172.31.20.23:8082
   audit:
-    url: http://172.31.20.23:8084
+    url: http://localhost:8084
   report:
-    url: http://172.31.20.23:8085
+    url: http://localhost:8085
   kafka-admin:
-    url: http://172.31.20.23:8086
+    url: http://localhost:8086
