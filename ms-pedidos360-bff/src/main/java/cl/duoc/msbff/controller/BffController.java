@@ -83,7 +83,7 @@ public class BffController {
         if (userEmail != null && !userEmail.isBlank()) {
             HttpHeaders headers = new HttpHeaders();
             headers.set("X-User-Email", userEmail);
-            HttpEntity> entity = new HttpEntity<>(body, headers);
+            var entity = new HttpEntity<>(body, headers);
             ResponseEntity<OrderDTO> resp = restTemplate.exchange(
                     ordersUrl + "/api/orders/" + id + "/status",
                     HttpMethod.PUT,
@@ -102,7 +102,7 @@ public class BffController {
         if (userEmail != null && !userEmail.isBlank()) {
             HttpHeaders headers = new HttpHeaders();
             headers.set("X-User-Email", userEmail);
-            HttpEntity<Void> entity = new HttpEntity<>(headers);
+            var entity = new HttpEntity<>(headers);
             ResponseEntity<OrderDTO> resp = restTemplate.exchange(
                     ordersUrl + "/api/orders/" + id + "/invoice",
                     HttpMethod.POST,
