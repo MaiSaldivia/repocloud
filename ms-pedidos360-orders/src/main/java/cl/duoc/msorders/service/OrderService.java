@@ -20,6 +20,9 @@ public class OrderService {
     @Autowired
     private NotificationPublisher notificationPublisher;
 
+    @Autowired
+    private KafkaEventPublisher kafkaEventPublisher;
+
     public List<Order> getOrdersWithFilters(String status, LocalDateTime from, LocalDateTime to) {
         if (status != null && from != null && to != null) {
             return orderRepository.findByStatusAndCreatedAtBetween(status, from, to);
@@ -48,6 +51,7 @@ public class OrderService {
 
         Order savedOrder = orderRepository.save(order);
 
+        // 1. Notificación asíncrona vía RabbitMQ
         try {
             NotificationMessage notif = new NotificationMessage(
                     savedOrder.getId(),
@@ -60,10 +64,19 @@ public class OrderService {
             System.err.println("Error publicando notificacion de nuevo pedido: " + e.getMessage());
         }
 
+        // 2. Streaming de evento hacia Apache Kafka (orders.events + audit.timeline)
+        kafkaEventPublisher.publishOrderEvent(
+                savedOrder,
+                "OrderCreated",
+                null,
+                savedOrder.getCustomerEmail(),
+                "Pedido #" + savedOrder.getId() + " creado por $" + savedOrder.getTotalAmount() + " (" + savedOrder.getItemDescription() + ")"
+        );
+
         return savedOrder;
     }
 
-    public Optional<Order> updateOrderStatus(Long id, String newStatus) {
+    public Optional<Order> updateOrderStatus(Long id, String newStatus, String actorEmail) {
         return orderRepository.findById(id).map(order -> {
             String currentStatus = order.getStatus();
             String cleanStatus = newStatus != null
@@ -79,6 +92,7 @@ public class OrderService {
             order.setStatus(cleanStatus);
             Order updatedOrder = orderRepository.save(order);
 
+            // 1. Notificaciones vía RabbitMQ
             try {
                 String email = updatedOrder.getCustomerEmail() != null ? updatedOrder.getCustomerEmail() : "cliente@pedidos360.cl";
                 NotificationMessage notif = new NotificationMessage(
@@ -89,7 +103,6 @@ public class OrderService {
                 );
                 notificationPublisher.enviarNotificacion(notif);
 
-                // Si el pedido fue ACEPTADO, enviar comanda a la cola de cocina (q.cmd.kitchen)
                 if ("ACEPTADO".equalsIgnoreCase(cleanStatus)) {
                     NotificationMessage kitchenMsg = new NotificationMessage(
                             updatedOrder.getId(),
@@ -103,11 +116,21 @@ public class OrderService {
                 System.err.println("Error publicando eventos RabbitMQ: " + e.getMessage());
             }
 
+            // 2. Streaming hacia Kafka (orders.events + audit.timeline)
+            String eventType = kafkaEventPublisher.mapStatusToEventType(cleanStatus);
+            kafkaEventPublisher.publishOrderEvent(
+                    updatedOrder,
+                    eventType,
+                    currentStatus,
+                    actorEmail != null ? actorEmail : updatedOrder.getCustomerEmail(),
+                    "Estado pedido #" + updatedOrder.getId() + ": " + currentStatus + " -> " + cleanStatus
+            );
+
             return updatedOrder;
         });
     }
 
-    public Optional<Order> invoiceOrder(Long id) {
+    public Optional<Order> invoiceOrder(Long id, String actorEmail) {
         return orderRepository.findById(id).map(order -> {
             if ("CANCELADO".equalsIgnoreCase(order.getStatus())) {
                 throw new IllegalArgumentException("No se puede facturar un pedido CANCELADO.");
@@ -121,6 +144,7 @@ public class OrderService {
             order.setInvoicedAt(LocalDateTime.now());
             Order saved = orderRepository.save(order);
 
+            // 1. Facturación vía RabbitMQ
             try {
                 String email = saved.getCustomerEmail() != null ? saved.getCustomerEmail() : "cliente@pedidos360.cl";
                 NotificationMessage invoiceMsg = new NotificationMessage(
@@ -134,6 +158,15 @@ public class OrderService {
             } catch (Exception e) {
                 System.err.println("Error publicando evento de facturación: " + e.getMessage());
             }
+
+            // 2. Streaming hacia Kafka
+            kafkaEventPublisher.publishOrderEvent(
+                    saved,
+                    "OrderInvoiced",
+                    saved.getStatus(),
+                    actorEmail != null ? actorEmail : saved.getCustomerEmail(),
+                    "Factura emitida " + invoiceNum + " por $" + saved.getTotalAmount()
+            );
 
             return saved;
         });

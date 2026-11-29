@@ -18,6 +18,15 @@ spring:
     port: 5672
     username: guest
     password: guest
+  kafka:
+    bootstrap-servers: 172.31.21.79:9092,172.31.21.79:9093,172.31.21.79:9094
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all
+      retries: 3
+      properties:
+        spring.json.add.type.headers: false
 
 # Configuración personalizada de Exchanges/Queues del proyecto
 rabbitmq:
@@ -30,3 +39,9 @@ rabbitmq:
     email-dlq: q.cmd.email.dlq
   routing-keys:
     email: email.send
+
+# Tópicos de Apache Kafka
+kafka:
+  topics:
+    orders-events: orders.events
+    audit-timeline: audit.timeline

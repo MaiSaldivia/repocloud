@@ -1,0 +1,14 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: ms-pedidos360-kafka-admin
+  kafka:
+    bootstrap-servers: 172.31.21.79:9092,172.31.21.79:9093,172.31.21.79:9094
+
+rabbitmq:
+  management:
+    url: http://172.31.18.41:15672/api
+    username: guest
+    password: guest

@@ -28,7 +28,7 @@ export interface Order {
   quantity?: number;
   items?: OrderItem[];
   totalAmount: number;
-  status: 'CREADO' | 'ACEPTADO' | 'EN_PREPARACIÓN' | 'DESPACHADO' | 'ENTREGADO' | 'CANCELADO';
+  status: 'CREADO' | 'ACEPTADO' | 'EN_PREPARACION' | 'EN_PREPARACIÓN' | 'DESPACHADO' | 'ENTREGADO' | 'CANCELADO';
   invoiced?: boolean;
   invoiceNumber?: string;
   invoicedAt?: string;
@@ -40,7 +40,58 @@ export interface DashboardData {
   orders: Order[];
 }
 
-// Auxiliar para peticiones autenticadas
+export interface AuditLogEntry {
+  id: number;
+  eventId: string;
+  timestamp: string;
+  entityType: string;
+  entityId: string;
+  action: string;
+  actor: string;
+  source: string;
+  details: string;
+}
+
+export interface ReportKpisResponse {
+  range: string;
+  totalOrders: number;
+  totalSales: number;
+  activeOrders: number;
+  deliveredOrders: number;
+  cancelledOrders: number;
+  averageLeadTimeMinutes: number;
+  statusBreakdown: Record<string, number>;
+  salesByHour: Array<{ hour: string; total: number }>;
+}
+
+export interface ProductSalesMetric {
+  productName: string;
+  totalUnitsSold: number;
+  totalRevenue: number;
+}
+
+export interface KafkaTopicInfo {
+  name: string;
+  partitions: number;
+  replicationFactor: number;
+  cleanupPolicy: string;
+  retentionMs: string;
+}
+
+export interface KafkaConsumerGroupInfo {
+  groupId: string;
+  state: string;
+  membersCount: number;
+  coordinator: string;
+}
+
+export interface KafkaClusterInfo {
+  clusterId: string;
+  controllerId: number;
+  brokersCount: number;
+  brokers: Array<{ id: number; host: string; port: number; isController: boolean }>;
+}
+
 async function fetchConAuth(
   instance: IPublicClientApplication,
   account: AccountInfo,
@@ -58,6 +109,7 @@ async function fetchConAuth(
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${result.accessToken}`,
+      'X-User-Email': account.username,
       ...options.headers,
     },
   });
@@ -141,4 +193,114 @@ export async function facturarPedidoApi(
   return fetchConAuth(instance, account, `/api/orders/${id}/invoice`, {
     method: 'POST',
   });
+}
+
+// ================= REPORTERÍA Y KPIs (ms-pedidos360-report) =================
+export async function consultarKpisApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo,
+  range: string = 'all'
+): Promise<ReportKpisResponse> {
+  return fetchConAuth(instance, account, `/api/report/kpis?range=${range}`);
+}
+
+export async function consultarTopProductosApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo
+): Promise<ProductSalesMetric[]> {
+  return fetchConAuth(instance, account, '/api/report/top-products');
+}
+
+// ================= AUDITORÍA TIMELINE (ms-pedidos360-audit) =================
+export async function consultarAuditoriaApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo,
+  filters: { actor?: string; action?: string; entityId?: string } = {}
+): Promise<AuditLogEntry[]> {
+  const params = new URLSearchParams();
+  if (filters.actor) params.set('actor', filters.actor);
+  if (filters.action) params.set('action', filters.action);
+  if (filters.entityId) params.set('entityId', filters.entityId);
+  const qs = params.toString();
+  return fetchConAuth(instance, account, `/api/audit${qs ? `?${qs}` : ''}`);
+}
+
+export async function consultarTimelinePedidoApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo,
+  orderId: string
+): Promise<AuditLogEntry[]> {
+  return fetchConAuth(instance, account, `/api/audit/order/${orderId}`);
+}
+
+// ================= ADMIN KAFKA & MQ (ms-pedidos360-kafka-admin) =================
+export async function consultarKafkaClusterApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo
+): Promise<KafkaClusterInfo> {
+  return fetchConAuth(instance, account, '/api/kafka-admin/cluster');
+}
+
+export async function consultarKafkaTopicsApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo
+): Promise<KafkaTopicInfo[]> {
+  return fetchConAuth(instance, account, '/api/kafka-admin/topics');
+}
+
+export async function crearKafkaTopicApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo,
+  payload: { name: string; partitions: number; replicationFactor: number; cleanupPolicy: string; retentionMs: string }
+): Promise<any> {
+  return fetchConAuth(instance, account, '/api/kafka-admin/topics', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function actualizarConfigKafkaTopicApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo,
+  name: string,
+  payload: { cleanupPolicy: string; retentionMs: string }
+): Promise<any> {
+  return fetchConAuth(instance, account, `/api/kafka-admin/topics/${name}/config`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function eliminarKafkaTopicApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo,
+  name: string
+): Promise<any> {
+  return fetchConAuth(instance, account, `/api/kafka-admin/topics/${name}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function consultarKafkaConsumerGroupsApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo
+): Promise<KafkaConsumerGroupInfo[]> {
+  return fetchConAuth(instance, account, '/api/kafka-admin/consumer-groups');
+}
+
+export async function eliminarKafkaConsumerGroupApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo,
+  groupId: string
+): Promise<any> {
+  return fetchConAuth(instance, account, `/api/kafka-admin/consumer-groups/${groupId}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function consultarRabbitQueuesApi(
+  instance: IPublicClientApplication,
+  account: AccountInfo
+): Promise<any[]> {
+  return fetchConAuth(instance, account, '/api/kafka-admin/rabbitmq/queues');
 }

@@ -45,10 +45,14 @@ public class OrderController {
     }
 
     @PutMapping("/{id}/status")
-    public ResponseEntity<?> updateStatus(@PathVariable Long id, @RequestBody Map<String, String> body) {
+    public ResponseEntity<?> updateStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> body,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
         try {
             String newStatus = body.get("status");
-            return orderService.updateOrderStatus(id, newStatus)
+            String actor = userEmail != null ? userEmail : body.get("actor");
+            return orderService.updateOrderStatus(id, newStatus, actor)
                     .map(ResponseEntity::ok)
                     .orElse(ResponseEntity.notFound().build());
         } catch (IllegalArgumentException e) {
@@ -57,13 +61,15 @@ public class OrderController {
     }
 
     @PostMapping("/{id}/invoice")
-    public ResponseEntity<?> invoiceOrder(@PathVariable Long id) {
+    public ResponseEntity<?> invoiceOrder(
+            @PathVariable Long id,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
         try {
-            return orderService.invoiceOrder(id)
+            return orderService.invoiceOrder(id, userEmail)
                     .map(ResponseEntity::ok)
                     .orElse(ResponseEntity.notFound().build());
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(java.util.Map.of("error", e.getMessage()));
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
     }
 

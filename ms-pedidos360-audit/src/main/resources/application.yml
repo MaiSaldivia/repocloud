@@ -1,0 +1,30 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: ms-pedidos360-audit
+  datasource:
+    url: jdbc:postgresql://localhost:5434/auditdb
+    username: sa
+    password: password
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: update
+  kafka:
+    bootstrap-servers: 172.31.21.79:9092,172.31.21.79:9093,172.31.21.79:9094
+    consumer:
+      group-id: cg-audit
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+
+kafka:
+  topics:
+    audit-timeline: audit.timeline
+    audit-dlt: audit.timeline.DLT

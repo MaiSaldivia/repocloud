@@ -1,8 +1,13 @@
 package cl.duoc.msbff.controller;
 
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -11,8 +16,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.RestTemplate;
 
 import cl.duoc.msbff.dto.DashboardDTO;
 import cl.duoc.msbff.dto.OrderDTO;
@@ -26,6 +33,11 @@ public class BffController {
 
     @Autowired
     private DataService dataService;
+
+    @Value("${services.orders.url}")
+    private String ordersUrl;
+
+    private final RestTemplate restTemplate = new RestTemplate();
 
     @GetMapping("/dashboard")
     public ResponseEntity<DashboardDTO> getDashboard() {
@@ -64,12 +76,41 @@ public class BffController {
     }
 
     @PutMapping("/orders/{id}/status")
-    public ResponseEntity<OrderDTO> updateOrderStatus(@PathVariable Long id, @RequestBody java.util.Map<String, String> body) {
+    public ResponseEntity<OrderDTO> updateOrderStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> body,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        if (userEmail != null && !userEmail.isBlank()) {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set("X-User-Email", userEmail);
+            HttpEntity> entity = new HttpEntity<>(body, headers);
+            ResponseEntity<OrderDTO> resp = restTemplate.exchange(
+                    ordersUrl + "/api/orders/" + id + "/status",
+                    HttpMethod.PUT,
+                    entity,
+                    OrderDTO.class
+            );
+            return ResponseEntity.ok(resp.getBody());
+        }
         return ResponseEntity.ok(dataService.actualizarEstadoPedido(id, body.get("status")));
     }
 
     @PostMapping("/orders/{id}/invoice")
-    public ResponseEntity<OrderDTO> invoiceOrder(@PathVariable Long id) {
+    public ResponseEntity<OrderDTO> invoiceOrder(
+            @PathVariable Long id,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        if (userEmail != null && !userEmail.isBlank()) {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set("X-User-Email", userEmail);
+            HttpEntity<Void> entity = new HttpEntity<>(headers);
+            ResponseEntity<OrderDTO> resp = restTemplate.exchange(
+                    ordersUrl + "/api/orders/" + id + "/invoice",
+                    HttpMethod.POST,
+                    entity,
+                    OrderDTO.class
+            );
+            return ResponseEntity.ok(resp.getBody());
+        }
         return ResponseEntity.ok(dataService.facturarPedido(id));
     }
 }
