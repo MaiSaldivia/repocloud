@@ -23,7 +23,7 @@ public class KafkaAdminService {
         Node controller = cluster.controller().get(5, TimeUnit.SECONDS);
         Collection<Node> nodes = cluster.nodes().get(5, TimeUnit.SECONDS);
 
-        List> brokerList = nodes.stream()
+        var brokerList = nodes.stream()
                 .map(n -> Map.<String, Object>of(
                         "id", n.id(),
                         "host", n.host(),
@@ -40,8 +40,9 @@ public class KafkaAdminService {
         );
     }
 
-    // 2. Listar tópicos con particiones, réplicas y configuraciones (retention.ms, cleanup.policy)
-    public List> listTopics() throws Exception {
+    // 2. Listar tópicos con particiones, réplicas y configuraciones
+    @SuppressWarnings("rawtypes")
+    public List listTopics() throws Exception {
         Set<String> topicNames = adminClient.listTopics().names().get(5, TimeUnit.SECONDS)
                 .stream()
                 .filter(name -> !name.startsWith("__"))
@@ -60,7 +61,7 @@ public class KafkaAdminService {
         Map<ConfigResource, Config> configs = adminClient.describeConfigs(resources)
                 .all().get(5, TimeUnit.SECONDS);
 
-        List> result = new ArrayList<>();
+        List result = new ArrayList<>();
         for (String name : topicNames.stream().sorted().collect(Collectors.toList())) {
             TopicDescription desc = descriptions.get(name);
             int partitions = desc.partitions().size();
@@ -105,7 +106,7 @@ public class KafkaAdminService {
         );
     }
 
-    // 4. Modificar configuraciones de un tópico existente (retention.ms, cleanup.policy)
+    // 4. Modificar configuraciones de un tópico existente
     public Map<String, Object> updateTopicConfig(String topicName, String cleanupPolicy, String retentionMs) throws Exception {
         ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, topicName);
         List<AlterConfigOp> ops = new ArrayList<>();
@@ -130,7 +131,8 @@ public class KafkaAdminService {
     }
 
     // 6. Listar e inspeccionar Consumer Groups
-    public List> listConsumerGroups() throws Exception {
+    @SuppressWarnings("rawtypes")
+    public List listConsumerGroups() throws Exception {
         Collection<ConsumerGroupListing> listings = adminClient.listConsumerGroups().all().get(5, TimeUnit.SECONDS);
         List<String> groupIds = listings.stream().map(ConsumerGroupListing::groupId).collect(Collectors.toList());
 
@@ -141,7 +143,7 @@ public class KafkaAdminService {
         Map<String, ConsumerGroupDescription> descriptions = adminClient.describeConsumerGroups(groupIds)
                 .all().get(5, TimeUnit.SECONDS);
 
-        List> result = new ArrayList<>();
+        List result = new ArrayList<>();
         for (String gid : groupIds) {
             ConsumerGroupDescription desc = descriptions.get(gid);
             Map<String, Object> item = new LinkedHashMap<>();

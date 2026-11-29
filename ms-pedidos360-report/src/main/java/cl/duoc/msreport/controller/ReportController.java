@@ -72,7 +72,7 @@ public class ReportController {
             }
         }
 
-        List> salesByHour = salesByHourMap.entrySet().stream()
+        var salesByHour = salesByHourMap.entrySet().stream()
                 .map(e -> Map.<String, Object>of("hour", e.getKey(), "total", e.getValue()))
                 .collect(Collectors.toList());
 
