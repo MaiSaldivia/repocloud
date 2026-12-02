@@ -101,8 +101,16 @@ public class DataService {
     }
 
     public OrderDTO facturarPedido(Long id) {
-        return restClientOrders.post()
-                .uri("/api/orders/" + id + "/invoice")
+        return facturarPedido(id, null);
+    }
+
+    public OrderDTO facturarPedido(Long id, String userEmail) {
+        var reqSpec = restClientOrders.post()
+                .uri("/api/orders/" + id + "/invoice");
+        if (userEmail != null && !userEmail.isBlank()) {
+            reqSpec = reqSpec.header("X-User-Email", userEmail);
+        }
+        return reqSpec
                 .retrieve()
                 .body(OrderDTO.class);
     }
@@ -116,6 +124,10 @@ public class DataService {
 
     // --- ACTUALIZACIÓN DE ESTADO DE PEDIDO, DESCUENTO Y DEVOLUCIÓN DE STOCK ---
     public OrderDTO actualizarEstadoPedido(Long id, String status) {
+        return actualizarEstadoPedido(id, status, null);
+    }
+
+    public OrderDTO actualizarEstadoPedido(Long id, String status, String userEmail) {
         OrderDTO existingOrder = obtenerPedidoPorId(id);
         String estadoAnterior = existingOrder != null && existingOrder.status() != null
                 ? existingOrder.status().toUpperCase()
@@ -143,8 +155,12 @@ public class DataService {
         }
 
         // 2. Actualizar estado en ms-orders (esto dispara notificaciones y comanda de cocina en RabbitMQ)
-        OrderDTO updatedOrder = restClientOrders.put()
-                .uri("/api/orders/" + id + "/status")
+        var reqSpec = restClientOrders.put()
+                .uri("/api/orders/" + id + "/status");
+        if (userEmail != null && !userEmail.isBlank()) {
+            reqSpec = reqSpec.header("X-User-Email", userEmail);
+        }
+        OrderDTO updatedOrder = reqSpec
                 .body(Map.of("status", status))
                 .retrieve()
                 .body(OrderDTO.class);
